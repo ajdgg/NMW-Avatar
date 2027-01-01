@@ -57,9 +57,9 @@ class Hooks {
 	}
 
 	public static function onSkinBuildSidebar( Skin $skin, &$bar ) {
-		$bar['navigation'][] = [
-				'text'  => wfMessage('sidebar-viewavatar')->text(),
-				'href'  => \SpecialPage::getTitleFor("UploadAvatar")->getLinkURL(),
+		$bar['TOOLBOX'][] = [
+			'text'  => wfMessage('sidebar-viewavatar')->text(),
+			'href'  => \SpecialPage::getTitleFor("UploadAvatar")->getLinkURL(),
 		];
 	}
 
