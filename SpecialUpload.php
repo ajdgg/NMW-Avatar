@@ -6,6 +6,7 @@ use MediaWiki\MediaWikiServices;
 class SpecialUpload extends \SpecialPage {
 
 	public function __construct() {
+
 		parent::__construct('UploadAvatar');
 	}
 
@@ -29,25 +30,23 @@ class SpecialUpload extends \SpecialPage {
 		$this->getOutput()->addModules('ext.avatar.upload');
 
 		if ($request->wasPosted()) {
-			if ($this->processUpload()) {
-				$this->getOutput()->redirect(\SpecialPage::getTitleFor('Preferences')->getLinkURL());
-			}
-		} else {
-			$this->displayMessage('');
+			$this->processUpload();
 		}
-		$this->displayForm();
-	}
-
-	private function displayMessage($msg) {
-		$this->getOutput()->addHTML(\Html::rawElement('div', array('class' => 'error', 'id' => 'errorMsg'), $msg));
+		else {
+			$this->displayForm();
+		}
 	}
 
 	private function processUpload() {
 		$request = $this->getRequest();
+		$out = $this->getOutput();
+		$out -> disable();
+		header( 'Content-Type: application/json' );
 		$dataurl = $request->getVal('avatar');
 		if (!$dataurl || parse_url($dataurl, PHP_URL_SCHEME) !== 'data') {
-			$this->displayMessage($this->msg('avatar-notuploaded'));
-			return false;
+			http_response_code(500);
+			echo json_encode( [ 'msg' => $this->msg('avatar-notuploaded')-> text() ] );
+			exit;
 		}
 
 		$img = Thumbnail::open($dataurl);
@@ -60,46 +59,33 @@ class SpecialUpload extends \SpecialPage {
 		case IMAGETYPE_JPEG:
 			break;
 		default:
-			$this->displayMessage($this->msg('avatar-invalid'));
-			return false;
+			http_response_code(500);
+			echo json_encode( [ 'msg' => $this->msg('avatar-invalid')-> text() ] );
+			exit;
 		}
 
 		// Must be square
 		if ($img->width !== $img->height) {
-			$this->displayMessage($this->msg('avatar-notsquare'));
-			return false;
+			http_response_code(500);
+			echo json_encode( [ 'msg' => $this->msg('avatar-notsquare')-> text() ] );
+			exit;
 		}
 
 		// Check if image is too small
 		if ($img->width < 32 || $img->height < 32) {
-			$this->displayMessage($this->msg('avatar-toosmall'));
-			return false;
+			http_response_code(500);
+			echo json_encode( [ 'msg' => $this->msg('avatar-toosmall')-> text() ] );
+			exit;
 		}
 
 		// Check if image is too big
 		if ($img->width > $wgMaxAvatarResolution || $img->height > $wgMaxAvatarResolution) {
-			$this->displayMessage($this->msg('avatar-toolarge'));
-			return false;
+			http_response_code(500);
+			echo json_encode( [ 'msg' => $this->msg('avatar-toolarge')-> text() ] );
+			exit;
 		}
 
-		$user = $this->getUser();
-		Avatars::deleteAvatar($user);
-
-		// Avatar directories
-		global $wgAvatarUploadDirectory;
-		$uploadDir = $wgAvatarUploadDirectory . '/' . $this->getUser()->getId() . '/';
-		@mkdir($uploadDir, 0755, true);
-
-		// We do this to convert format to png
-		$img->createThumbnail($wgMaxAvatarResolution, $uploadDir . 'original.png');
-
-		// We only create thumbnail with default resolution here. Others are generated on demand
-		global $wgDefaultAvatarRes;
-		$img->createThumbnail($wgDefaultAvatarRes, $uploadDir . $wgDefaultAvatarRes . '.png');
-
-		$img->cleanup();
-
-		$this->displayMessage($this->msg('avatar-saved'));
+		$results = $this->fileUpload($img, $dataurl);
 
 		global $wgAvatarLogInRC;
 
@@ -109,25 +95,67 @@ class SpecialUpload extends \SpecialPage {
 		$logId = $logEntry->insert();
 		$logEntry->publish($logId, $wgAvatarLogInRC ? 'rcandudp' : 'udp');
 
-		return true;
+		header( 'Content-Type: application/json' );
+		!$results[0] && http_response_code(500);
+		echo json_encode( [ 'msg' => $results[0] ? $this->msg('upload-avatar-success')->text() : $results[1] ] );
+	}
+
+	public function fileUpload($img, $dataurl) {
+		// 判断进oss存储逻辑
+		global $wgMaxAvatarResolution;
+		global $wgDefaultAvatarRes;
+		global $wgAvatarEnableS3;
+		if (!$wgAvatarEnableS3) {
+			$user = $this->getUser();
+			Avatars::deleteAvatar($user);
+
+			// Avatar directories
+			global $wgAvatarUploadDirectory;
+			$uploadDir = $wgAvatarUploadDirectory . '/' . $this->getUser()->getId() . '/';
+			@mkdir($uploadDir, 0755, true);
+
+			// We do this to convert format to png
+			$img->createThumbnail($wgMaxAvatarResolution, $uploadDir . 'original.png');
+
+			// We only create thumbnail with default resolution here. Others are generated on demand
+			$img->createThumbnail($wgDefaultAvatarRes, $uploadDir . $wgDefaultAvatarRes . '.png');
+
+			$img->cleanup();
+
+			return [true, 'avatar_success'];
+
+		} else { 
+			// OSS
+			if (strpos($dataurl, 'data:image/') !== 0) {
+				return [false, 'avatar_invalid'];
+			}
+			
+			// 3. 去除 data:image/png;base64, 前缀
+			OSSdispose::deleteOSS($this -> getUser()->getId());
+			$base64Data = explode(',', $dataurl, 2)[1];
+			$imgBinaryData = base64_decode($base64Data);
+			$UpResultsA = OSSdispose::submitOSS($imgBinaryData, $this -> getUser()->getId());
+			if ($UpResultsA['code']) {
+				return [false, $UpResultsA['msg']];
+			}
+			$thumbnailImgBinaryData = $img -> getThumbnailImageBinaryData($wgDefaultAvatarRes);
+			$UpResultsB = OSSdispose::submitOSS($thumbnailImgBinaryData, $this -> getUser()->getId(), $wgDefaultAvatarRes);
+			if ($UpResultsB['code']) {
+				return [false, $UpResultsB['msg']];
+			}
+
+			return [true, 'avatar_success'];
+		}
 	}
 
 	public function displayForm() {
-		$html = '<p></p>';
-		$html .= \Html::hidden('avatar', '');
+		global $wgScriptPath;
 
-		$html .= \Xml::element('button', array('id' => 'pickfile'), $this->msg('uploadavatar-selectfile'));
+		$this->getOutput()->addHTML('<div id="msg"></div>');
 
-		$html .= ' ';
+		$this->getOutput()->addHTML('<div id="tips">' . $this->msg('uploadavatar-notice')->parseAsBlock() . '</div>');
 
-		// Submit button
-		$html .= \Xml::submitButton($this->msg('uploadavatar-submit')->text());
-
-		// Wrap with a form
-		$html = \Xml::tags('form', array('action' => $this->getPageTitle()->getLinkURL(), 'method' => 'post'), $html);
-
-		$this->getOutput()->addWikiMsg('uploadavatar-notice');
-		$this->getOutput()->addHTML($html);
+		$this->getOutput()->addHTML('<div id="SpecialUploadApp"></div>');
 	}
 
 	public function isListed() {

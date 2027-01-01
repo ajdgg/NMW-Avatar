@@ -1,9 +1,12 @@
 {
-	"name": "Avatar",
-	"author": "Gary Guo",
-	"url": "https://github.com/nbdd0121/MW-Avatar",
+	"name": "OOUI-Avatar",
+	"author": [
+		"Gary Guo",
+		"[https://github.com/ajdgg awajie]"
+	],
+	"url": "https://github.com/ajdgg/OOJS-MW-Avatar",
 	"descriptionmsg": "avatar_desc",
-	"version": "1.2.0",
+	"version": "1.1.0",
 	"license-name": "BSD-2-Clause",
 	"type": "specialpage",
 	"ExtensionMessagesFiles": {
@@ -16,19 +19,34 @@
 	},
 	"Hooks": {
 		"GetPreferences": "Avatar\\Hooks::onGetPreferences",
-		"BaseTemplateToolbox": "Avatar\\Hooks::onBaseTemplateToolbox",
-		"SidebarBeforeOutput": "Avatar\\Hooks::onSidebarBeforeOutput"
+		"SkinBuildSidebar": "Avatar\\Hooks::onSkinBuildSidebar",
+		"SidebarBeforeOutput": "Avatar\\Hooks::onSidebarBeforeOutput",
+		"ParserFirstCallInit": "Avatar\\AvatarHooks::onParserFirstCallInit",
+		"BeforePageDisplay": "Avatar\\Hooks::onBeforePageDisplay"
 	},
 	"ExtensionFunctions": [
 		"Avatar\\Hooks::onSetup"
 	],
 	"ResourceModules": {
 		"ext.avatar.upload": {
-			"dependencies": [
-				"mediawiki.user"
+			"class": "MediaWiki\\ResourceLoader\\CodexModule",
+			"codexComponents": [
+				"CdxButton",
+				"CdxIcon",
+				"CdxMessage"
 			],
-			"scripts":[
-				"assets/upload.js"
+			"packageFiles":[
+				"assets/SpecialUploadInit.js",
+				"assets/canvas.js",
+				"assets/upload.js",
+				"components/SpecialUpload.vue",
+				{
+					"name": "components/icons.json",
+					"callback": "MediaWiki\\ResourceLoader\\CodexModule::getIcons",
+					"callbackParam": [
+						"cdxIconUpload"
+					]
+				}
 			],
 			"styles":[
 				"assets/upload.css"
@@ -37,7 +55,78 @@
 				"avatar-invalid",
 				"avatar-toosmall",
 				"uploadavatar-nofile",
-				"uploadavatar-hint"
+				"uploadavatar-hint",
+				"uploadavatar-notice",
+				"action-avatarupload",
+				"preview-avatar",
+				"reselect-the-avatar",
+				"cancel-avatarupload"
+			],
+			"dependencies": [
+				"vue"
+			]
+		},
+		"ext.avatar.view": {
+			"class": "MediaWiki\\ResourceLoader\\CodexModule",
+			"codexComponents": [
+				"CdxButton",
+				"CdxSearchInput",
+				"CdxMessage",
+				"CdxDialog",
+				"CdxTextInput",
+				"CdxField"
+			],
+			"packageFiles":[
+				"assets/SpecialViewInit.js",
+				"assets/view.js",
+				"components/SpecialView.vue"
+			],
+			"styles": [
+				"assets/view.css"
+			],
+			"messages": [
+				"viewavatar-nouser",
+				"viewavatar-noavatar",
+				"viewavatar-avatar-preview-tips",
+				"viewavatar-username",
+				"viewavatar-delete-submit",
+				"viewavatar-delete-legend",
+				"viewavatar-delete-reason",
+				"cancel-avatarupload",
+				"viewavatar-delete-submit"
+			],
+			"dependencies": [
+				"vue"
+			]
+		},
+		"ext.avatar.UserLinkAvatar": {
+			"scripts": [
+				"example/Gadget-UserLinkAvatar.js"
+			],
+			"styles": [
+				"example/Gadget-UserLinkAvatar.css"
+			]
+		},
+		"ext.avatar.ShowAvatar": {
+			"dependencies": [
+				"mediawiki.user"
+			],
+			"scripts": [
+				"example/Gadget-ShowAvatar.js"
+			],
+			"styles": [
+				"example/Gadget-ShowAvatar.css"
+			]
+		},
+		"ext.avatar.UserPageTitleAvatar": {
+			"dependencies": [
+				"mediawiki.user"
+			],
+			"scripts": [
+				"example/Gadget-UserPageTitleAvatar.js"
+			],
+			"styles": [
+				"example/Gadget-UserPageTitleAvatar.css"
 			]
 		}
 	},
@@ -47,7 +136,9 @@
 		"Avatar\\Thumbnail": "Thumbnail.php",
 		"Avatar\\SpecialUpload": "SpecialUpload.php",
 		"Avatar\\SpecialView": "SpecialView.php",
-		"Avatar\\UploadLogFormatter": "includes/UploadLogFormatter.php"
+		"Avatar\\UploadLogFormatter": "includes/UploadLogFormatter.php",
+		"Avatar\\AvatarHooks": "includes/Hooks/AvatarHooks.php",
+		"Avatar\\OSSdispose": "includes/OSSDispose.php"
 	},
 	"ResourceFileModulePaths": {
 		"localBasePath": "",
@@ -86,7 +177,15 @@
 		"AvatarServingMethod": "redirect",
 		"AvatarLogInRC": true,
 		"AvatarUploadPath": false,
-		"AvatarUploadDirectory": false
+		"AvatarUploadDirectory": false,
+		"AvatarEnableS3": false,
+		"AvatarS3Config": [],
+		"AvatarS3Path": "",
+		"AvatarS3URL": "",
+		"MenuOption": false,
+		"UserLinkAvatar": false,
+		"ShowAvatar": false,
+		"UserPageTitleAvatar": false
 	},
 	"manifest_version": 1
 }

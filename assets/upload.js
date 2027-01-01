@@ -1,305 +1,402 @@
 // Some fields
-var maxVisualHeight = 400;
-var minDimension = 64;
-var multiplier = 1;
-var minVisualDim;
+const CropBox = require("./canvas.js");
 
-var dragMode = 0;
+const init = (Toolset) => {
+    'use strict';
+    const minDimension = 64;
+    const maxRes = mw.config.get('wgMaxAvatarResolution');
+    const FileType = ['image/png', 'image/gif', 'image/jpeg', 'image/webp', 'image/svg+xml']
+    const inputAcceptFlieType = '.png, .gif, .jpg, .jpeg, .webp, .svg'
+    const currentAvatar = document.querySelector('.current-avatar');
+    const uploadButton = document.getElementById('upload-avatar-btn');
+    const reselectTtheAvatar = document.getElementById('reselect-the-avatar');
+    const cancelAvatarUpload = document.getElementById('cancel-avatarupload');
+    const determineUploadBtn = document.getElementById('determine-upload-btn');
+    const avatarPresentationRegion = document.getElementById('avatar-presentation-region');
+    const avatarPresentation = document.getElementById('avatar-presentation');
+    avatarPresentation.insertBefore(currentAvatar, avatarPresentation.firstChild);
+    const clippingArea = document.getElementById('clipping-area');
+    const tips = document.getElementById('tips');
 
-var visualHeight;
-var visualWidth;
+    const canvas = document.getElementById('avatar-canvas');
+    const pcanvas = document.getElementById('avatar-preview-canvas');
+    const cropper = document.querySelector('.cropper');
+    const tlResizer = document.querySelector('.tl-resizer');
+    const trResizer = document.querySelector('.tr-resizer');
+    const blResizer = document.querySelector('.bl-resizer');
+    const brResizer = document.querySelector('.br-resizer');
+    const up = document.querySelector('.up');
+    const down = document.querySelector('.down');
+    const left = document.querySelector('.left');
+    const right = document.querySelector('.right');
 
-var maxRes = mw.config.get('wgMaxAvatarResolution');
+    const CorpBoxClass = new CropBox(canvas, pcanvas, maxRes);
 
-var startOffset;
-var startX;
-var startY;
+    let ifKeyDown = false;
+    let contact = "";
+    let cropperWidth = cropper.offsetWidth, canvasWidth = 0, canvasHeight = 0;
+    let startX, startY;
+    let offsetX = 0, offsetY = 0;
+    let translateX = offsetX, translateY = offsetY;
 
-// Objects
-var submitButton = $('[type=submit]');
-var currentAvatar = $('<div>').append($('<img class="current-avatar">').attr('src', mw.config.get('wgScriptPath') + '/extensions/Avatar/avatar.php?user=' + mw.user.id() + '&res=original&nocache&ver=' + Math.floor(Date.now()/1000).toString(16)));
-var container = $('<div class="cropper-container" disabled=""/>');
-var imageObj = $('<img src=""></img>');
-var selector = $('<div class="cropper"><div class="tl-resizer"/><div class="tr-resizer"/><div class="bl-resizer"/><div class="br-resizer"/><div class="round-preview"/></div>');
-var msgBelow = $('<p>').text(mw.msg('uploadavatar-nofile'));
-var hiddenField = $('[name=avatar]');
-var pickfile = $('#pickfile');
-var errorMsg = $('#errorMsg');
-var roundPreview = selector.find('.round-preview');
+    let cropdDom = false;
 
-// Helper function to limit the selection clip
-function normalizeBound(inner, outer) {
-  if (inner.left < outer.left) {
-    inner.left = outer.left;
-  }
-  if (inner.left + inner.width > outer.left + outer.width) {
-    inner.left = outer.left + outer.width - inner.width;
-  }
-  if (inner.top < outer.top) {
-    inner.top = outer.top;
-  }
-  if (inner.top + inner.height > outer.top + outer.height) {
-    inner.top = outer.top + outer.height - inner.height;
-  }
-}
-
-function normalizeRange(pt, min, max) {
-  if (pt < min) {
-    return min;
-  } else if (pt > max) {
-    return max;
-  } else {
-    return pt;
-  }
-}
-
-// Helper function to easily get bound
-function getBound(obj) {
-  var bound = obj.offset();
-  bound.width = obj.width();
-  bound.height = obj.height();
-  return bound;
-}
-
-function setBound(obj, bound) {
-  obj.offset(bound);
-  obj.width(bound.width);
-  obj.height(bound.height);
-}
-
-function cropImage(image, x, y, dim, targetDim) {
-  if (dim > 2 * targetDim) {
-    var crop = cropImage(image, x, y, dim, 2 * targetDim);
-    return cropImage(crop, 0, 0, 2 * targetDim, targetDim);
-  } else {
-    var buffer = $('<canvas/>')
-      .attr('width', targetDim)
-      .attr('height', targetDim)[0];
-    buffer
-      .getContext('2d')
-      .drawImage(image, x, y, dim, dim, 0, 0, targetDim, targetDim);
-    return buffer;
-  }
-}
-
-// Event listeners
-function updateHidden() {
-  var bound = getBound(selector);
-  var outer = getBound(container);
-  // When window is zoomed,
-  // width set != width get, so we do some nasty trick here to counter the effect
-  var dim = Math.round((bound.width - container.width() + visualWidth) * multiplier);
-  var res = dim;
-  if (res > maxRes) {
-    res = maxRes;
-  }
-  var image = cropImage(imageObj[0],
-    (bound.left - outer.left) * multiplier,
-    (bound.top - outer.top) * multiplier,
-    dim, res);
-  hiddenField.val(image.toDataURL());
-
-  // We have an image here, so we can easily calcaulte the reverse color
-  var data = image.getContext('2d').getImageData(0, 0, res, res).data;
-  var r = 0, g = 0, b = 0, c = 0;
-  for (var i = 0; i < data.length; i += 4) {
-    c++;
-    r += data[i];
-    g += data[i + 1];
-    b += data[i + 2];
-  }
-
-  roundPreview.css('border-color', 'rgb(' + (256 - Math.round(r / c)) + ', ' + (256 - Math.round(g / c)) + ',' + (256 - Math.round(b / c)) + ')');
-}
-
-function onDragStart(event) {
-  startOffset = getBound(selector);
-  startX = event.pageX;
-  startY = event.pageY;
-  event.preventDefault();
-  event.stopPropagation();
-
-  $('body').on('mousemove', onDrag).on('mouseup', onDragEnd);
-}
-
-function onDrag(event) {
-  var bound = getBound(selector);
-  var outer = getBound(container);
-  var point = {
-    left: event.pageX,
-    top: event.pageY,
-    width: 0,
-    height: 0
-  };
-  normalizeBound(point, outer);
-  var deltaX = point.left - startX;
-  var deltaY = point.top - startY;
-
-  // All min, max below uses X direction as positive
-  switch(dragMode) {
-    case 0:
-      bound.left = startOffset.left + deltaX;
-      bound.top = startOffset.top + deltaY;
-      normalizeBound(bound, outer);
-      break;
-    case 1:
-      var min = -Math.min(startOffset.left - outer.left, startOffset.top - outer.top);
-      var max = startOffset.width - minDimension;
-      deltaX = deltaY = normalizeRange(Math.min(deltaX, deltaY), min, max);
-      bound.width = startOffset.width - deltaX;
-      bound.left = startOffset.left + startOffset.width - bound.width;
-      bound.height = startOffset.height - deltaY;
-      bound.top = startOffset.top + startOffset.height - bound.height;
-      break;
-    case 2:
-      var min = minDimension - startOffset.width;
-      var max = Math.min(
-        outer.left + outer.width - startOffset.left - startOffset.width,
-        startOffset.top - outer.top
-      );
-      deltaY = -(deltaX = normalizeRange(Math.max(deltaX, -deltaY), min, max));
-      bound.width = startOffset.width + deltaX;
-      bound.height = startOffset.height - deltaY;
-      bound.top = startOffset.top + startOffset.height - bound.height;
-      break;
-    case 3:
-      var min = -Math.min(
-        startOffset.left - outer.left,
-        outer.top + outer.height - startOffset.top - startOffset.height
-      );
-      var max = startOffset.width - minDimension;
-      deltaY = -(deltaX = normalizeRange(Math.min(deltaX, -deltaY), min, max));
-      bound.width = startOffset.width - deltaX;
-      bound.left = startOffset.left + startOffset.width - bound.width;
-      bound.height = startOffset.height + deltaY;
-      break;
-    case 4:
-      var min = minDimension - startOffset.width;
-      var max = Math.min(
-        outer.left + outer.width - startOffset.left - startOffset.width,
-        outer.top + outer.height - startOffset.top - startOffset.height
-      );
-      deltaX = deltaY = normalizeRange(Math.max(deltaX, deltaY), min, max);
-      bound.width = startOffset.width + deltaX;
-      bound.height = startOffset.height + deltaY;
-      break;
-  }
-
-  setBound(selector, bound);
-  event.preventDefault();
-}
-
-function onDragEnd(event) {
-  $('body').off('mousemove', onDrag).off('mouseup', onDragEnd);
-  event.preventDefault();
-
-  updateHidden();
-}
-
-function onImageLoaded() {
-  var width = imageObj.width();
-  var height = imageObj.height();
-
-  if (width < minDimension || height < minDimension) {
-    errorMsg.text(mw.msg('avatar-toosmall'));
-    imageObj.attr('src', '');
-    container.attr('disabled', '');
-    currentAvatar.show();
-    msgBelow.text(mw.msg('uploadavatar-nofile'));
-    submitButton.attr('disabled', '');
-    return;
-  }
-
-  errorMsg.text('');
-
-  container.removeAttr('disabled');
-  submitButton.removeAttr('disabled');
-  currentAvatar.hide();
-  msgBelow.text(mw.msg('uploadavatar-hint'));
-  visualHeight = height;
-  visualWidth = width;
-
-  if (visualHeight > maxVisualHeight) {
-    visualHeight = maxVisualHeight;
-    visualWidth = visualHeight * width / height;
-  }
-
-  multiplier = width / visualWidth;
-  minVisualDim = minDimension / multiplier;
-
-  container.width(visualWidth);
-  container.height(visualHeight);
-  imageObj.width(visualWidth);
-  imageObj.height(visualHeight);
-
-  var bound = getBound(container);
-  bound.width = bound.height = Math.min(bound.width, bound.height);
-  setBound(selector, bound);
-  updateHidden();
-}
-
-function onImageLoadingFailed() {
-  if(!imageObj.attr('src')) {
-    return;
-  }
-
-  errorMsg.text(mw.msg('avatar-invalid'));
-  imageObj.attr('src', '');
-  container.attr('disabled', '');
-  submitButton.attr('disabled', '');
-  currentAvatar.show();
-  msgBelow.text(mw.msg('uploadavatar-nofile'));
-  return;
-}
-
-// Event registration
-selector.on('mousedown', function(event) {
-  dragMode = 0;
-  onDragStart(event);
-});
-selector.find('.tl-resizer').on('mousedown', function(event) {
-  dragMode = 1;
-  onDragStart(event);
-});
-selector.find('.tr-resizer').on('mousedown', function(event) {
-  dragMode = 2;
-  onDragStart(event);
-});
-selector.find('.bl-resizer').on('mousedown', function(event) {
-  dragMode = 3;
-  onDragStart(event);
-});
-selector.find('.br-resizer').on('mousedown', function(event) {
-  dragMode = 4;
-  onDragStart(event);
-});
-
-pickfile.click(function(event) {
-  var picker = $('<input type="file"/>');
-  picker.change(function(event) {
-    var file = event.target.files[0];
-    if (file) {
-      var reader = new FileReader();
-      reader.onloadend = function() {
-        imageObj.width('auto').height('auto');
-        imageObj.attr('src', reader.result);
-      }
-      reader.readAsDataURL(file);
+    const init = (event) => {
+        const e = event || window.event;
+        e.stopPropagation();
+        e.preventDefault();
+        startX = e.clientX;
+        startY = e.clientY;
+        cropperWidth = cropper.offsetWidth;
+        canvasWidth = canvas.offsetWidth;
+        canvasHeight = canvas.offsetHeight;
+        ifKeyDown = true;
+        cropdDom = true;
     }
-  });
-  picker.click();
-  event.preventDefault();
-});
 
-imageObj
-  .on('load', onImageLoaded)
-  .on('error', onImageLoadingFailed);
+    const cropremove = (event) => {
+        offsetX = 0;
+        offsetY = 0;
+        cropper.style.width = `100px`;
+        cropper.style.height = `100px`;
+        cropper.style.transform = `translate(0px, 0px)`;
+    }
+
+    cropper.onpointerdown = (event) => {
+        init(event);
+        contact = "cropper";
+    }
+    tlResizer.onpointerdown = (event) => {
+        init(event);
+        contact = "tlResizer";
+    }
+    trResizer.onpointerdown = (event) => {
+        init(event);
+        contact = "trResizer";
+    }
+    blResizer.onpointerdown = (event) => {
+        init(event);
+        contact = "blResizer";
+    }
+    brResizer.onpointerdown = (event) => {
+        init(event);
+        contact = "brResizer";
+    }
+    up.onpointerdown = (event) => {
+        init(event);
+        contact = "up";
+    }
+    down.onpointerdown = (event) => {
+        init(event);
+        contact = "down";
+    }
+    left.onpointerdown = (event) => {
+        init(event);
+        contact = "left";
+    }
+    right.onpointerdown = (event) => {
+        init(event);
+        contact = "right";
+    }
+
+    const updatePreview = throttle((x, y, width, height) => {
+        CorpBoxClass.updatePreview(x, y, width, height);
+    }, 100);
+
+    window.onpointermove = (event) => {
+        if (!cropdDom) return;
+        switch (contact) {
+            case "cropper":
+                cropperMove(event);
+                break;
+            case "tlResizer":
+                tlResizerMove(event);
+                break;
+            case "trResizer":
+                trResizerMove(event);
+                break;
+            case "blResizer":
+                blResizerMove(event);
+                break;
+            case "brResizer":
+                brResizerMove(event);
+                break;
+            case "up":
+                upMove(event);
+                break;
+            case "down":
+                downMove(event);
+                break;
+            case "left":
+                leftMove(event);
+                break;
+            case "right":
+                rightMove(event);
+                break;
+        }
+    }
+    window.onpointerup = () => {
+        if (!cropdDom) return;
+        offsetX = translateX;
+        offsetY = translateY;
+        startX = 0;
+        startY = 0;
+        ifKeyDown = false;
+        cropdDom = false;
+        contact = "";
+    }
+
+    const cropperCSSsetup = (valve, tX, tY) => {
+        cropper.style.width = `${valve}px`;
+        cropper.style.height = `${valve}px`;
+        translateX = tX;
+        translateY = tY;
+        cropper.style.transform = `translate(${translateX}px, ${translateY}px)`;
+        updatePreview(translateX, translateY, valve, valve);
+    }
+
+    function cropperMove(event) {
+        const e = event || window.event;
+        const newOffsetX = offsetX + e.clientX - startX;
+        const newOffsetY = offsetY + e.clientY - startY;
+        // 边界检查
+        translateX = Math.max(0, Math.min(newOffsetX, canvas.offsetWidth - cropper.offsetWidth));
+        translateY = Math.max(0, Math.min(newOffsetY, canvas.offsetHeight - cropper.offsetHeight));
+        cropper.style.transform = `translate(${translateX}px, ${translateY}px)`;
+        updatePreview(translateX, translateY, cropperWidth, cropperWidth);
+    }
+
+    function tlResizerMove(event) {
+        const e = event || window.event;
+        const max = Math.max(e.clientX - startX, e.clientY - startY);
+        if (
+            offsetX + max < 0 ||
+            offsetY + max < 0 ||
+            cropperWidth - max < minDimension
+        ) return;
+        cropperCSSsetup(cropperWidth - max, offsetX + max, offsetY + max);
+    }
+    function trResizerMove(event) {
+        const e = event || window.event;
+        const max = Math.min(e.clientX - startX, - (e.clientY - startY));
+        if (
+            offsetX + cropperWidth + max > canvasWidth ||
+            offsetY - max < 0 ||
+            cropperWidth + max < minDimension
+        ) return;
+        cropperCSSsetup(cropperWidth + max, offsetX, offsetY - max);
+    }
+    function blResizerMove(event) {
+        const e = event || window.event;
+        const max = Math.max(e.clientX - startX, - (e.clientY - startY));
+        if (
+            offsetX + max < 0 ||
+            offsetY + cropperWidth + max > canvasHeight ||
+            cropperWidth - max < minDimension
+        ) return;
+        cropperCSSsetup(cropperWidth - max, offsetX + max, offsetY);
+    }
+    function brResizerMove(event) {
+        const e = event || window.event;
+        const max = Math.max(e.clientX - startX, e.clientY - startY);
+        if (
+            offsetX + cropperWidth + max > canvasWidth ||
+            offsetY + cropperWidth + max > canvasHeight ||
+            cropperWidth + max < minDimension
+        ) return;
+        cropperCSSsetup(cropperWidth + max, offsetX, offsetY);
+    }
+    function upMove(event) {
+        const e = event || window.event;
+        const max = e.clientY - startY;
+        if (
+            offsetX + max / 2 < 0 ||
+            offsetY + max < 0 ||
+            offsetX + cropperWidth + max / 2 > canvasWidth ||
+            cropperWidth - max < minDimension
+        ) return;
+        cropperCSSsetup(cropperWidth - max, offsetX + max / 2, offsetY + max);
+    }
+    function downMove(event) {
+        const e = event || window.event;
+        const max = e.clientY - startY;
+        if (
+            offsetX + max / 2 < 0 ||
+            offsetY + cropperWidth + max > canvasHeight ||
+            offsetX + cropperWidth + max / 2 > canvasWidth ||
+            cropperWidth + max < minDimension
+        ) return;
+        cropperCSSsetup(cropperWidth + max, offsetX - max / 2, offsetY);
+    }
+    function leftMove(event) {
+        const e = event || window.event;
+        const max = e.clientX - startX;
+        if (
+            offsetX + max < 0 ||
+            offsetY + max / 2 < 0 ||
+            offsetY + cropperWidth - max / 2 > canvasHeight ||
+            cropperWidth - max < minDimension
+        ) return;
+        cropperCSSsetup(cropperWidth - max, offsetX + max, offsetY + max / 2);
+    }
+    function rightMove(event) {
+        const e = event || window.event;
+        const max = e.clientX - startX;
+        if (
+            offsetY - max / 2 < 0 ||
+            offsetX + cropperWidth + max > canvasWidth ||
+            offsetY + cropperWidth + max / 2 > canvasHeight ||
+            cropperWidth + max < minDimension
+        ) return;
+        cropperCSSsetup(cropperWidth + max, offsetX, offsetY - max / 2);
+    }
+
+    function getBase64ImageSize(base64) {
+        return new Promise((resolve, reject) => {
+            const img = new Image();
+            img.onload = () => resolve({
+                img,
+            });
+            img.onerror = reject;
+            img.src = base64;
+        });
+    }
+
+    const InitCanvas = async (base64) => {
+        try {
+            const sizs = await getBase64ImageSize(base64);
+            CorpBoxClass.init(sizs.img);
+            updatePreview(translateX, translateY, cropperWidth, cropperWidth);
+        } catch (e) {
+            Toolset.setMsgBoxType('error');
+            Toolset.setMsgBoxText(e.message);
+            Toolset.setMsgBoxShow(true);
+        }
+    }
 
 
-// UI modification
-submitButton.attr('disabled', '');
-container.append(imageObj);
-container.append(selector);
-hiddenField.before(currentAvatar);
-hiddenField.before(container);
-hiddenField.before(msgBelow);
+    const displayAvatar = () => {
+        cropremove();
+        let picker = document.createElement('input');
+        picker.type = 'file';
+        picker.accept = inputAcceptFlieType;
+        picker.onchange = (event) => {
+            window.innerWidth < 480 ? tips.style.display = "none" : null;
+            avatarPresentationRegion.style.display = "none";
+            clippingArea.style.display = "flex";
+            var file = event.target.files[0];
+            if (!FileType.includes(file.type)) {
+                Toolset.setMsgBoxType('error');
+                Toolset.setMsgBoxText(mw.msg('avatar-invalid'));
+                Toolset.setMsgBoxShow(true);
+                return;
+            }
+
+            if (file) {
+                var reader = new FileReader();
+                reader.onloadend = () => {
+
+                    currentAvatar.style.display = 'none';
+                    canvas.style.display = 'block';
+                    Toolset.setMsgBoxType('notice');
+                    Toolset.setMsgBoxText(mw.msg('uploadavatar-hint'));
+                    Toolset.setMsgBoxShow(true);
+                    cropperWidth = cropper.offsetWidth;
+                    InitCanvas(reader.result);
+                }
+                reader.readAsDataURL(file);
+            }
+        }
+        picker.click();
+    }
+
+    // 上传头像按钮
+    uploadButton.onclick = (event) => {
+        displayAvatar();
+        event.preventDefault();
+    }
+
+    // 重新选择头像按钮
+    reselectTtheAvatar.onclick = (event) => {
+        displayAvatar();
+        event.preventDefault();
+    }
+
+    // 取消上传按钮
+    cancelAvatarUpload.onclick = () => {
+        window.innerWidth < 480 || tips.style.display !== "block" ? tips.style.display = "block" : null;
+        avatarPresentationRegion.style.display = "flex";
+        clippingArea.style.display = "none";
+        currentAvatar.style.display = 'block';
+        Toolset.setMsgBoxShow(false);
+        cropremove();
+    }
+
+    // 确定上传按钮
+    determineUploadBtn.onclick = () => {
+
+        window.innerWidth < 480 ? tips.style.display = "block" : null;
+        avatarPresentationRegion.style.display = "flex";
+        clippingArea.style.display = "none";
+        currentAvatar.style.display = 'block';
+        const url = window.location.search === '' ? window.location.pathname : window.location.pathname + window.location.search;
+        fetch(url, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/x-www-form-urlencoded'
+            },
+            body: 'avatar=' + encodeURIComponent(CorpBoxClass.clip())
+        }).then(async (res) => {
+            const data = await res.json();
+            if (!res.ok) {
+                throw new Error(data.msg);
+            }
+            return data;
+        }).then((res) => {
+            Toolset.setMsgBoxType('success');
+            Toolset.setMsgBoxText(res.msg);
+            Toolset.setMsgBoxShow(true);
+            currentAvatar.src = mw.config.get('wgScriptPath') + '/extensions/Avatar/avatar.php?user=' + mw.user.id() + '&res=original&nocache&ver=' + Math.floor(Date.now() / 1000).toString(16);
+        }).catch((err) => {
+            console.log(err)
+            Toolset.setMsgBoxType('error');
+            Toolset.setMsgBoxText(err.message);
+            Toolset.setMsgBoxShow(true);
+        })
+    }
+
+    function throttle(func, wait) {
+        let timeout = null;
+        let lastArgs = null;
+        let lastThis = null;
+        let lastCallTime = 0;
+
+        function throttled(...args) {
+            const now = Date.now();
+            const remainingTime = wait - (now - lastCallTime);
+
+            lastArgs = args;
+            lastThis = this;
+
+            if (remainingTime <= 0 || remainingTime > wait) {
+                if (timeout) {
+                    clearTimeout(timeout);
+                    timeout = null;
+                }
+                lastCallTime = now;
+                func.apply(lastThis, lastArgs);
+            } else if (!timeout) {
+                timeout = setTimeout(() => {
+                    lastCallTime = Date.now();
+                    timeout = null;
+                    func.apply(lastThis, lastArgs);
+                }, remainingTime);
+            }
+        }
+
+        return throttled;
+    }
+
+}
+
+module.exports = init;

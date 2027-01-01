@@ -2,14 +2,25 @@
 namespace Avatar;
 
 use MediaWiki\MediaWikiServices;
+use MediaWiki\Html\FormOptions;
+
 
 class SpecialView extends \SpecialPage {
 
 	public function __construct() {
 		parent::__construct('ViewAvatar');
 	}
-
+    public function delAvatarlog($userObj, $opt) {
+        global $wgAvatarLogInRC;
+        $logEntry = new \ManualLogEntry('avatar', 'delete');
+        $logEntry->setPerformer($this->getUser());
+        $logEntry->setTarget($userObj->getUserPage());
+        $logEntry->setComment($opt->getValue('reason'));
+        $logId = $logEntry->insert();
+        $logEntry->publish($logId, $wgAvatarLogInRC ? 'rcandudp' : 'udp');
+    }
 	public function execute($par) {
+
 		// Shortcut by using $par
 		if ($par) {
 			$this->getOutput()->redirect($this->getPageTitle()->getLinkURL(array(
@@ -22,119 +33,121 @@ class SpecialView extends \SpecialPage {
 		$this->outputHeader();
 
 		// Parse options
-		$opt = new \FormOptions;
+		$opt = new FormOptions;
 		$opt->add('user', '');
 		$opt->add('delete', '');
 		$opt->add('reason', '');
+		$opt->add('q', '');
 		$opt->fetchValuesFromRequest($this->getRequest());
-
-		// Parse user
 		$user = $opt->getValue('user');
-		$userObj = \User::newFromName($user);
+		$q = $opt->getValue('q');
+
+
+		$users = $user ? $user : $q;
+
+		$userObj = \User::newFromName($users);
 		$userExists = $userObj && $userObj->getId() !== 0;
+		$haveAvatar = $userObj && Avatars::hasAvatar($userObj);
+		
+		// Parse user
+		// 在拥有q参数时，返回用户是否有头像，并终止脚本执行
+		if ($q) {
+			header( 'Content-Type: application/json' );
+			$out = $this->getOutput();
+			$out -> disable();
+			if (!$userExists) {
+				echo json_encode([ 'code' => '50001', 'msg' => $this -> msg('viewavatar-nouser') -> text()]);
+				exit;
+			}
+			
+			echo json_encode([
+				'code' => '20000', 
+				'avatar' => $haveAvatar ? "true" : "false", 
+				'msg' => $haveAvatar ? $this -> msg('uploadavatar-nofile') -> text() : $this -> msg('viewavatar-noavatar') -> text()
+			]);
+			exit;
+		}
+		
+		
 
 		// If current task is delete and user is not allowed
 		$canDoAdmin = MediaWikiServices::getInstance()->getPermissionManager()->userHasRight($this->getUser(), 'avataradmin');
 		if ($opt->getValue('delete')) {
+			header( 'Content-Type: application/json' );
+			$out = $this->getOutput();
+			$out -> disable();
 			if (!$canDoAdmin) {
-				throw new \PermissionsError('avataradmin');
+				echo json_encode([
+					'code' => '50002',
+					'msg' => $this -> msg('viewavatar-insufficient-permissions') -> text()
+				]);
+				exit;
 			}
 			// Delete avatar if the user exists
-			if ($userExists) {
-				if (Avatars::deleteAvatar($userObj)) {
-					global $wgAvatarLogInRC;
-
-					$logEntry = new \ManualLogEntry('avatar', 'delete');
-					$logEntry->setPerformer($this->getUser());
-					$logEntry->setTarget($userObj->getUserPage());
-					$logEntry->setComment($opt->getValue('reason'));
-					$logId = $logEntry->insert();
-					$logEntry->publish($logId, $wgAvatarLogInRC ? 'rcandudp' : 'udp');
-				}
+			if (!$userExists) {
+				echo json_encode([ 'code' => '50001', 'msg' => $this -> msg('viewavatar-nouser') -> text()]);
+				exit;
 			}
+
+			$deleteAvatar = Avatars::deleteAvatar($userObj);
+			if (!$deleteAvatar[0]) {
+				echo json_encode([ 'code' => '50003', 'msg' => $deleteAvatar[1]]);
+				exit;
+			}
+
+			$this -> delAvatarlog( $userObj, $opt);
+			echo json_encode([ 'code' => '20000', 'msg' => $this -> msg('delete-avatar-success') -> text()]);
 		}
 
 		$this->getOutput()->addModules(array('mediawiki.userSuggest'));
-		$this->showForm($user);
+		$this->getOutput()->addModules('ext.avatar.view');
 
-		if ($userExists) {
-			$haveAvatar = Avatars::hasAvatar($userObj);
-
-			if ($haveAvatar) {
-				$html = \Xml::tags('img', array(
-					'src' => Avatars::getLinkFor($user, 'original') . '&nocache&ver=' . dechex(time()),
-					'height' => 400,
-				), '');
-				$html = \Xml::tags('p', array(), $html);
-				$this->getOutput()->addHTML($html);
-
-				// Add a delete button
-				if ($canDoAdmin) {
-					$this->showDeleteForm($user);
-				}
-			} else {
-				$this->getOutput()->addWikiMsg('viewavatar-noavatar');
-			}
-		} else if ($user) {
-			$this->getOutput()->addWikiMsg('viewavatar-nouser');
+		if (!$opt->getValue('delete')) {
+			$this -> showInterface($user, $users, $canDoAdmin, $haveAvatar, $userObj, $userExists);
 		}
 	}
 
-	private function showForm($user) {
-		global $wgScript;
+	private function showInterface($user, $users, $canDoAdmin, $haveAvatar, $userObj, $userExists) {
+		global $wgScriptPath;
+		global $wgDefaultAvatar;
+		global $wgMenuOption;
+		$this->getOutput()->addJsConfigVars('wgDefaultAvatar', $wgDefaultAvatar);
+		$this->getOutput()->addJsConfigVars('wgMenuOption', $wgMenuOption);
+		$this->showForm($users, $canDoAdmin, $haveAvatar);
 
-		// This is essential as we need to submit the form to this page
-		$html = \Html::hidden('title', $this->getPageTitle());
+		$state = 'no_avatar';
+		if (!$userObj) {
+			$state = 'invalid_object';
+		} elseif (!$userExists) {
+			$state = 'user_not_exists';
+		} elseif ($haveAvatar) {
+			$state = 'has_avatar';
+		}
 
-		$html .= \Xml::inputLabel(
-			$this->msg('viewavatar-username')->text(),
-			'user',
-			'',
-			45,
-			$user,
-			array('class' => 'mw-autocomplete-user') # This together with mediawiki.userSuggest will give us an auto completion
-		);
+		$message = '';
+		switch ($state) {
+			case 'invalid_object':
+				break;
+			case 'user_not_exists':
+				$message = $this->msg('viewavatar-nouser')->text();
+				break;
+			case 'has_avatar':
+				$message = $this->msg('viewavatar-avatar-preview-tips', $users)->text();
+				break;
+			case 'no_avatar':
+				$message = $this->msg('viewavatar-noavatar')->text();
+				break;
+		}
 
-		$html .= ' ';
-
-		// Submit button
-		$html .= \Xml::submitButton($this->msg('viewavatar-submit')->text());
-
-		// Fieldset
-		$html = \Xml::fieldset($this->msg('viewavatar-legend')->text(), $html);
-
-		// Wrap with a form
-		$html = \Xml::tags('form', array('action' => $wgScript, 'method' => 'get'), $html);
-
-		$this->getOutput()->addHTML($html);
+		$this->getOutput()-> addHTML('
+		<div>
+			<img id="avatar-preview" alt="avatar" style="display:' . ($user && $userExists && $haveAvatar ? 'block' : 'none') . ';width: 100%;height: 100%;" src="' . ($user && $userExists && $haveAvatar ? $wgScriptPath . '/extensions/Avatar/avatar.php?user=' . $user .'&amp;res=original&amp;nocache&amp;ver='. strtolower(dechex(floor(time()))) : '') . '" />
+			<span class="avatar-preview-tips">' . $message . '</span>
+		</div>
+		');
 	}
 
-	private function showDeleteForm($user) {
-		global $wgScript;
-
-		// This is essential as we need to submit the form to this page
-		$html = \Html::hidden('title', $this->getPageTitle());
-		$html .= \Html::hidden('delete', 'true');
-		$html .= \Html::hidden('user', $user);
-
-		$html .= \Xml::inputLabel(
-			$this->msg('viewavatar-delete-reason')->text(),
-			'reason',
-			'',
-			45
-		);
-
-		$html .= ' ';
-
-		// Submit button
-		$html .= \Xml::submitButton($this->msg('viewavatar-delete-submit')->text());
-
-		// Fieldset
-		$html = \Xml::fieldset($this->msg('viewavatar-delete-legend')->text(), $html);
-
-		// Wrap with a form
-		$html = \Xml::tags('form', array('action' => $wgScript, 'method' => 'get'), $html);
-
-		$this->getOutput()->addHTML($html);
+	private function showForm($users, $canDoAdmin, $haveAvatar) {
+		$this->getOutput()->addHTML('<div id="SpecialViewApp"></div>');
 	}
 }

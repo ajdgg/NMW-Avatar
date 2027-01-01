@@ -1,5 +1,6 @@
 <?php
 
+use MediaWiki\PHPVersionCheck;
 // For some configurations, extensions are symbolic linked
 // This is the workaround for ../..
 $dir = dirname(dirname(dirname($_SERVER['SCRIPT_FILENAME'])));
@@ -10,7 +11,7 @@ chdir($dir);
 
 // Start up MediaWiki
 require_once 'includes/PHPVersionCheck.php';
-wfEntryPointCheck('avatar.php');
+(new PHPVersionCheck())->run();
 
 require 'includes/WebStart.php';
 
@@ -35,7 +36,15 @@ if (isset($query['user'])) {
 }
 
 $response = $wgRequest->response();
-
+if (filter_var($path, FILTER_VALIDATE_URL)) {
+    // If $path is a full URL, redirect directly
+    $response->statusHeader('302');
+    $response->header('Location: ' . $path);
+    if (!isset($query['nocache'])) {
+        $response->header('Cache-Control: public, max-age=86400');
+    }
+    exit;
+}
 // In order to maximize cache hit and due to
 // fact that default avatar might be external,
 // always redirect
@@ -53,7 +62,7 @@ if ($path === null) {
 	$response->header('Location: ' . $wgDefaultAvatar);
 
 	$mediawiki = new MediaWiki();
-	$mediawiki->doPostOutputShutdown('fast');
+	$mediawiki->doPostOutputShutdown();
 	exit;
 }
 
@@ -114,4 +123,4 @@ default:
 }
 
 $mediawiki = new MediaWiki();
-$mediawiki->doPostOutputShutdown('fast');
+$mediawiki->doPostOutputShutdown();
